@@ -3,7 +3,8 @@
 Uso:   python scripts/gerar_usuario.py savio --admin
        python scripts/gerar_usuario.py savio --admin --segredo     (também imprime o trecho para os Secrets da nuvem)
 
-A senha é digitada escondida e só o hash é gravado. Nada é mostrado na tela além do hash (no modo --segredo).
+Se o terminal não deixar digitar a senha escondida, use --visivel: a senha aparece na tela enquanto você digita
+(só no seu computador) e é pedida uma vez. Só o hash é gravado.
 """
 import getpass
 import sys
@@ -14,9 +15,14 @@ from src import auth, config  # noqa: E402
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 usuario = args[0] if args else input("Usuário: ")
-senha = getpass.getpass("Nova senha: ")
-if senha != getpass.getpass("Repita a senha: "):
-    sys.exit("As senhas são diferentes.")
+if "--visivel" in sys.argv:
+    senha = input("Nova senha (aparece na tela): ").strip("\r\n")
+    if not senha:
+        sys.exit("Você não digitou nenhuma senha.")
+else:
+    senha = getpass.getpass("Nova senha: ")
+    if senha != getpass.getpass("Repita a senha: "):
+        sys.exit("As senhas são diferentes. Se o terminal não deixa digitar, rode de novo com --visivel.")
 try:
     auth.definir_senha(usuario, senha, "admin" if "--admin" in sys.argv else None)
 except auth.SenhaFraca as e:
