@@ -1,0 +1,14 @@
+# NUNCA subir para o GitHub: dados da empresa, usuários e segredos
+__pycache__/
+.pytest_cache/
+.venv/
+*.pyc
+.streamlit/secrets.toml
+deploy/secrets.toml
+data/usuarios.json
+data/*.json
+!data/referencias/
+data/planilhas/
+data/nuvem/
+data/backups/
+*.zip
