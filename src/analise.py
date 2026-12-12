@@ -4,7 +4,7 @@ import json
 import pandas as pd
 import streamlit as st
 
-from . import alertas, andamento, config, indicadores, recebimento, redes, tempo
+from . import alertas, andamento, config, indicadores, recebimento, redes, status_base, tempo
 
 CHAVES = dict(saida="cfg_saida", parado="cfg_parado", origem="cfg_origem", sim="cfg_sim", sim_hora="cfg_sim_hora",
               plano="cfg_plano")
@@ -41,10 +41,20 @@ def prazos(notas: pd.DataFrame, fonte: str, c: dict | None = None) -> pd.DataFra
 
 
 def preparar(df: pd.DataFrame, fonte: str) -> tuple:
-    """(notas já com nível da carga, prazos de recebimento). `df` = planilha lida."""
-    base = indicadores.por_nota(df)
-    pz = prazos(base, fonte)
-    return redes.enriquecer(base, pz), pz
+    """(notas já com nível da carga e situação de entrega, prazos de recebimento). `df` = planilha lida.
+    O risco e os prazos só consideram as notas PENDENTES: o que a base de status já mostra como entregue/retornado
+    sai dos críticos (as notas resolvidas continuam na tabela, marcadas como “✅ Resolvida”)."""
+    base = status_base.aplicar(indicadores.por_nota(df))
+    pend = status_base.pendentes(base)
+    if pend.empty:
+        pz = pd.DataFrame(columns=["Load", "situacao", "eta", "limite", "cliente", "atraso_min", "folga"])
+        enr = pend
+    else:
+        pz = prazos(pend, fonte)
+        enr = redes.enriquecer(pend, pz)
+    res = base[base["Resolvida"]].assign(NivelCarga="✅ Resolvida", EntregasCarga=pd.NA, FaixaEntregas="-", VolumeCarga="-",
+                                         RedePreferencial="-")
+    return pd.concat([enr, res]).sort_index(), pz
 
 
 def avisos_agora(notas: pd.DataFrame, pz: pd.DataFrame, c: dict | None = None) -> tuple:
