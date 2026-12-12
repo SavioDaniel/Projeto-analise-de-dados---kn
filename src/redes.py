@@ -55,8 +55,12 @@ def _marcas(notas: pd.DataFrame) -> pd.DataFrame:
     base = notas["Cliente"].astype(str) + "|" + notas["Local"].astype(str)
     oc = notas["Ocorrencia"].fillna("").astype(str) if "Ocorrencia" in notas else pd.Series("", index=notas.index)
     pb = notas["Status"].notna() if "Status" in notas else pd.Series(False, index=notas.index)
-    return notas.assign(parada=cnpj.where(cnpj != "", base), _oc=oc.str.len() > 0,
-                        _pb=pb, _at=oc.str.contains("ATRASAD"))
+    out = notas.assign(parada=cnpj.where(cnpj != "", base), _oc=oc.str.len() > 0,
+                       _pb=pb, _at=oc.str.contains("ATRASAD"))
+    if "Resolvida" in out:
+        vol = out["Volume"] if "Volume" in out else 0.0
+        out = out.assign(_ok=out["Resolvida"].astype(bool), _vol_ok=pd.Series(vol, index=out.index).where(out["Resolvida"].astype(bool), 0.0))
+    return out
 
 
 def paradas(notas: pd.DataFrame) -> pd.DataFrame:
@@ -70,6 +74,9 @@ def paradas(notas: pd.DataFrame) -> pd.DataFrame:
                       ("valor", "Valor"), ("peso", "Peso"), ("volume", "Volume"), ("pallets", "Pallets")):
         if src in t:
             aggs[novo] = (src, "sum" if novo in ("valor", "peso", "volume", "pallets") else "first")
+    if "_ok" in t:
+        aggs["resolvidas"] = ("_ok", "sum")
+        aggs["volume_ok"] = ("_vol_ok", "sum")
     if "Restricao" in t:
         aggs["restricao"] = ("Restricao", lambda s: " | ".join(sorted({str(x).strip() for x in s if pd.notna(x) and str(x).strip() not in ("", "-")})))
     p = t.groupby(["Load", "parada"], as_index=False, sort=False).agg(**aggs)
@@ -81,6 +88,9 @@ def paradas(notas: pd.DataFrame) -> pd.DataFrame:
             p[c] = 0.0
     if "restricao" not in p:
         p["restricao"] = ""
+    for c in ("resolvidas", "volume_ok"):
+        if c not in p:
+            p[c] = 0
     lim = [horarios.limite(r.cliente, r.cluster, r.restricao, getattr(r, "loja", "")) for r in p.itertuples()]
     p["limite"] = [x["min"] for x in lim]
     p["limite_origem"] = [x["origem"] for x in lim]

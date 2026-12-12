@@ -6,7 +6,7 @@ import os
 import pandas as pd
 import streamlit as st
 
-from . import alertas, analise, andamento, config, entregas, prioridade, recebimento, redes, referencias, rotas, tema, tempo, ui
+from . import alertas, analise, andamento, config, entregas, prioridade, recebimento, redes, referencias, risco, rotas, tema, tempo, ui
 from .formato import brl, num
 
 COR = {3: tema.VERMELHO, 2: "#F2A33A", 1: tema.AMARELO, 0: tema.VERDE}
@@ -84,6 +84,13 @@ def _aplicar_ordem(fonte, load, ids) -> None:
 
 
 # ----------------------------------------------------------------------------- partes do cartão da carga
+def _chip_previsto(r: dict):
+    if pd.isna(r.get("prev_pct", float("nan"))):
+        return None
+    nome, cor = risco.NIVEIS[int(r["prev_nivel"])]
+    return tema.chip(f"🔮 Risco previsto: {nome.split(' ', 1)[1]} ({r['prev_pct']:.0f}%)", cor)
+
+
 def _chips(r: dict) -> str:
     cs = [tema.chip(f"{r['icone']} {r['nivel_nome']}", CHIP_NIVEL[r["nivel"]]),
           tema.chip(f"📦 {num(r['volume'], 0)} cx · {num(r['pallets'], 1)} pallets", "rosa" if r["volume_alto"] else "cinza")]
@@ -97,6 +104,9 @@ def _chips(r: dict) -> str:
         cs.append(tema.chip(rede, "azul"))
     if r["prazo"]:
         cs.append(tema.chip("⏱️ horário de recebimento", "vermelho" if r["prazo"].startswith("Não") else "amarelo"))
+    cp = _chip_previsto(r)
+    if cp:
+        cs.append(cp)
     return "".join(cs)
 
 
@@ -190,6 +200,10 @@ def _cartao(load, r, stops, marcas, fonte, notas, c, agora, ao_vivo_hoje) -> Non
             st.info(f"🏆 **Preferência por quantidade (Atacadão/Carrefour)** · {r['preferencia']}")
         if r.get("prio_texto") and not (r["pref_rede"] and r.get("prio_rede") == r["pref_rede"]):    # qualquer cliente (ex.: Higa)
             st.warning(f"⭐ **Prioridade por quantidade** · {r['prio_texto']}")
+        if pd.notna(r.get("prev_pct", float("nan"))):
+            (st.warning if r["prev_nivel"] >= 1 else st.success)(
+                f"🔮 **Risco previsto pelo histórico: {risco.NIVEIS[int(r['prev_nivel'])][0]}** · cerca de {num(r['prev_cx'], 0)} cx "
+                f"({r['prev_pct']:.0f}% da carga) podem dar problema · {r['prev_txt']}")
         _quantidade_por_entrega(stops)
         porque = [x for x in r["motivo"].split("; ") if x and x != "Sem alerta"]
         if porque:
@@ -213,6 +227,59 @@ def _cartao(load, r, stops, marcas, fonte, notas, c, agora, ao_vivo_hoje) -> Non
                 "pallets": st.column_config.NumberColumn("Pallets", format="%.2f"), "agend": "Agendamento",
                 "limite": "Recebe NF até", "situacao": "Situação na planilha",
                 "valor": st.column_config.NumberColumn("Valor (R$)", format="%.2f")}, **ui.largura(st.dataframe))
+
+
+def _aba_risco(av: pd.DataFrame, hist) -> None:
+    """Todas as cargas pendentes ordenadas pelo risco previsto (antes de virarem críticas pelo horário)."""
+    st.markdown("Estimativa feita **antes** do problema acontecer: o painel olha quem são os clientes e as cidades de cada carga e "
+                "o que já aconteceu com eles na base de status (retorno, reentrega e entrega parcial).")
+    if hist.vazio:
+        st.info("Ainda não há histórico. Abra as configurações (seta **»**), arraste a **Base Completa** em **📥 Base de acompanhamento** "
+                "e clique em atualizar. Quanto mais meses na base, mais confiável fica a previsão.")
+        return
+    d = av.dropna(subset=["prev_pct"])
+    if d.empty:
+        st.info("Nenhuma carga pendente para avaliar.")
+        return
+    cont = d["prev_nivel"].value_counts()
+    ui.cartoes([("🔴 Risco alto", int(cont.get(2, 0)), COR[3]), ("🟡 Risco médio", int(cont.get(1, 0)), COR[1]),
+                ("🟢 Risco baixo", int(cont.get(0, 0)), COR[0]),
+                ("📦 Caixas em risco (estimado)", num(d["prev_cx"].sum(), 0), "#D94F9B"),
+                ("📚 Notas no histórico", num(hist.n_notas, 0), "#7B8794"),
+                ("🎯 Taxa geral de problema", f"{100 * hist.geral:.1f}%".replace(".", ","), "#4C78C9")])
+    cob = d["prev_cobertura"].mean()
+    if cob < 60:
+        st.warning(f"Só {cob:.0f}% das paradas de hoje têm histórico próprio (o resto usa a média do cluster e da cidade). "
+                   "Se o número for muito baixo, confira se os nomes dos recebedores da base e do Controle são os mesmos.")
+    else:
+        st.caption(f"{cob:.0f}% das paradas de hoje têm histórico próprio do cliente.")
+    t = d.sort_values(["prev_pct", "volume"], ascending=False)
+    tab = pd.DataFrame({"Load": t["Load"].astype(str), "Risco": [risco.NIVEIS[int(n)][0] for n in t["prev_nivel"]],
+                        "% esperado": t["prev_pct"], "Caixas em risco": t["prev_cx"], "Caixas": t["volume"],
+                        "Nível pelo horário": [f"{i} {n}" for i, n in zip(t["icone"], t["nivel_nome"])], "Por quê": t["prev_txt"]})
+    st.dataframe(tab, hide_index=True, column_config={
+        "% esperado": st.column_config.ProgressColumn("% esperado com problema", format="%.0f%%", min_value=0, max_value=100),
+        "Caixas em risco": st.column_config.NumberColumn(format="%d"), "Caixas": st.column_config.NumberColumn(format="%d")},
+        **ui.largura(st.dataframe))
+    st.caption("Como ler: 'esperado' é a parte das caixas da carga que, pelo histórico, tende a voltar ou ser reentregue. "
+               "Risco alto = pelo menos 1,6× a média geral. É uma estimativa para priorizar a atenção, não uma certeza.")
+
+
+def _top3_quantidade(risco_ord: pd.DataFrame) -> None:
+    """Tabela com as 3 cargas críticas que têm mais caixas."""
+    if risco_ord.empty:
+        return
+    t = risco_ord.sort_values("volume", ascending=False).head(3)
+    medalha = ["🥇", "🥈", "🥉"]
+    linhas = []
+    for i, r in enumerate(t.itertuples()):
+        cli = f"{str(r.prio_cliente).title()[:30]} ({num(r.prio_qtd, 0)} cx · {r.prio_pct}%)" if r.prio_texto else "-"
+        linhas.append({"#": medalha[i], "Load": str(r.Load), "Nível": f"{r.icone} {r.nivel_nome}", "Caixas": float(r.volume),
+                       "Entregas": int(r.entregas), "Cliente com mais caixas": cli})
+    st.markdown("**📦 As 3 maiores cargas críticas (em caixas)**")
+    st.dataframe(pd.DataFrame(linhas), hide_index=True, column_config={
+        "Caixas": st.column_config.ProgressColumn("Caixas", format="%d", min_value=0, max_value=float(t["volume"].max()))},
+        **ui.largura(st.dataframe))
 
 
 # ----------------------------------------------------------------------------- abas
@@ -318,23 +385,27 @@ Se a outra rede fecha o recebimento antes, o painel avisa para conferir a ordem.
 
 
 # ----------------------------------------------------------------------------- página
-def pagina(notas: pd.DataFrame, fonte: str, escuro: bool = True, pz: pd.DataFrame | None = None) -> None:
+def pagina(notas: pd.DataFrame, fonte: str, escuro: bool = True, pz: pd.DataFrame | None = None,
+           todas: pd.DataFrame | None = None) -> None:
+    """`notas` = só as notas ainda pendentes (o que a base de status já resolveu sai dos críticos); `todas` = todas as notas."""
     ss = st.session_state
     c = analise.cfg()
     pz = pz if pz is not None else analise.prazos(notas, fonte, c)
     av, p, stats = redes.avaliar_cargas(notas, pz), redes.paradas(notas), redes.estatisticas_clusters(notas)
+    hist = risco.carregar()
+    av = av.merge(risco.prever(p, hist), on="Load", how="left")
     agora = analise.agora_min(c)
     avisos, motivo_off = analise.avisos_agora(notas, pz, c)
     ao_vivo_hoje = not motivo_off
     marcas, ver = entregas.carregar(), ss.setdefault("cr_ver", 0)
     st.subheader("Críticos")
-    t1, tq, t2, t3, t4 = st.tabs(["🚨 Cargas críticas", "📦 Prioridade por quantidade", "⏱️ Horário de recebimento", "📡 Radar de clusters", "📘 Regras e evidências"])
+    t1, tr, tq, t2, t3, t4 = st.tabs(["🚨 Cargas críticas", "🔮 Risco previsto", "📦 Prioridade por quantidade", "⏱️ Horário de recebimento", "📡 Radar de clusters", "📘 Regras e evidências"])
     risco_ord = av[av["nivel"] >= 1].sort_values(["volume", "nivel"], ascending=False)
     av = av.assign(rank_qtd=av["Load"].map({l: i + 1 for i, l in enumerate(risco_ord["Load"])}))
     with t1:
-        risco = av[av["nivel"] >= 1]
+        em_risco = av[av["nivel"] >= 1]
         cont = av["nivel"].value_counts()
-        chaves_risco = [entregas.chave(fonte, r.Load, x) for r in risco.itertuples() for x in p[p["Load"] == r.Load]["parada"]]
+        chaves_risco = [entregas.chave(fonte, r.Load, x) for r in em_risco.itertuples() for x in p[p["Load"] == r.Load]["parada"]]
         feitas = sum(1 for k in chaves_risco if k in marcas)
         ui.cartoes([("🔴 Vermelho (crítico)", int(cont.get(3, 0)), COR[3], "vermelho" if cont.get(3, 0) else ""),
                     ("🟠 Laranja (alerta)", int(cont.get(2, 0)), COR[2]), ("🟡 Amarelo (atenção)", int(cont.get(1, 0)), COR[1]),
@@ -343,28 +414,50 @@ def pagina(notas: pd.DataFrame, fonte: str, escuro: bool = True, pz: pd.DataFram
                     ("✅ Concluídas (cargas em risco)", f"{feitas} de {len(chaves_risco)}", COR[0])])
         if chaves_risco:
             st.progress(feitas / len(chaves_risco))
-        if len(risco_ord):
-            m = risco_ord.iloc[0]
-            alvo = f" · cliente com mais caixas: **{str(m['prio_cliente']).title()}** ({num(m['prio_qtd'], 0)} cx, {m['prio_pct']}% da carga)" if m["prio_texto"] else ""
-            st.info(f"📌 **Maior quantidade entre as cargas críticas:** Load {m['Load']} com **{num(m['volume'], 0)} caixas**{alvo}. "
-                    "Veja a ordem completa na aba “📦 Prioridade por quantidade”.")
+        resolvidas = 0 if todas is None else int(todas["Resolvida"].sum()) if "Resolvida" in todas else 0
+        if resolvidas:
+            ui_cargas = len(set(todas["Load"]) - set(notas["Load"]))
+            st.success(f"✅ A base de status já tirou {resolvidas} nota(s) dos críticos"
+                       + (f" e encerrou {ui_cargas} carga(s) por completo." if ui_cargas else "."))
+        _top3_quantidade(risco_ord)
+        busca = st.text_input("🔎 Buscar carga pelo número da Load", key="cr_busca", placeholder="ex.: 101049057 (aceita só parte do número)")
+        achadas = []
+        if busca.strip():
+            q = "".join(ch for ch in busca if ch.isalnum())
+            achadas = [l for l in av["Load"] if q and q in str(l)]
+            if not achadas:
+                if todas is not None and q and any(q in str(l) for l in todas["Load"].unique()):
+                    st.info("Essa carga existe, mas já está **resolvida** pela base de status (todas as notas entregues ou retornadas).")
+                else:
+                    st.warning(f"Nenhuma carga com “{busca}” no arquivo.")
         f1, f2, f3, f4 = st.columns([2, 1.3, 1.2, 1.3])
         niveis = f1.multiselect("Mostrar níveis", list(NIVEIS_TELA), default=["🔴 Vermelho", "🟠 Laranja", "🟡 Amarelo"], key="cr_niveis")
         cluster = f2.selectbox("Cluster", ["Todos"] + sorted(set(p["cluster"])), key="cr_cluster")
         estado_ = f3.radio("Situação", ["Todas", "Pendentes", "Concluídas"], horizontal=True, key="cr_estado")
-        ordem = f4.selectbox("Ordenar por", ["Gravidade", "Maior quantidade (caixas)", "Horário mais apertado"], key="cr_ordem")
+        ordem = f4.selectbox("Ordenar por", ["Gravidade", "Maior risco previsto", "Maior quantidade (caixas)", "Horário mais apertado"], key="cr_ordem")
         v = av[av["nivel"].isin([NIVEIS_TELA[n] for n in niveis])]
         if cluster != "Todos":
             v = v[v["clusters"].str.contains(cluster, regex=False)]
-        if ordem == "Maior quantidade (caixas)":
+        if ordem == "Maior risco previsto":
+            v = v.assign(_r=v["prev_pct"].fillna(-1)).sort_values(["_r", "nivel"], ascending=False)
+        elif ordem == "Maior quantidade (caixas)":
             v = v.sort_values(["volume", "nivel"], ascending=False)
         elif ordem == "Horário mais apertado":
             folga = pz.groupby("Load")["folga"].min() if len(pz) else pd.Series(dtype=float)
             v = v.assign(_f=v["Load"].map(folga).fillna(9999)).sort_values(["_f", "nivel"], ascending=[True, False])
         else:
             v = v.sort_values(["nivel", "volume"], ascending=[False, False])
+        if achadas:
+            st.markdown(f"**Resultado da busca ({len(achadas)})**")
+            for l in achadas[:5]:
+                ss[f"cr_aberto_{l}"] = True
+                rr = av[av["Load"] == l].iloc[0]
+                _cartao(l, rr.to_dict(), p[p["Load"] == l].reset_index(drop=True), marcas, fonte, notas, c, agora, ao_vivo_hoje)
+            st.divider()
         lista = []
         for r in v.itertuples():
+            if r.Load in achadas[:5]:
+                continue
             stops = p[p["Load"] == r.Load].reset_index(drop=True)
             f = sum(1 for x in stops["parada"] if entregas.chave(fonte, r.Load, x) in marcas)
             if (estado_ == "Pendentes" and f == len(stops)) or (estado_ == "Concluídas" and f < len(stops)):
@@ -380,6 +473,8 @@ def pagina(notas: pd.DataFrame, fonte: str, escuro: bool = True, pz: pd.DataFram
                       on_click=lambda: ss.__setitem__("cr_limite", ss["cr_limite"] + POR_PAGINA))
         st.caption("Marque a chegada e a entrega de cada cliente: a previsão dos próximos passa a partir dessas horas reais, "
                    "e os avisos de recebimento ficam mais certeiros. “Ver rota no mapa” abre a rota da carga.")
+    with tr:
+        _aba_risco(av, hist)
     with tq:
         prioridade.painel(notas, pz, "pq_cr", escuro, so_risco=True)
     with t2:
