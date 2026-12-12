@@ -16,6 +16,7 @@ ARQ_ESTADO = PASTA_DADOS / "estado.json"  # guarda a última pasta escolhida
 ARQ_OCORRENCIAS = PASTA_DADOS / "ocorrencias.json"
 ARQ_ULTIMO_AVISO = PASTA_DADOS / "ultimo_aviso.json"   # o último lembrete disparado (a tela lê daqui)
 ARQ_LOCAIS = PASTA_DADOS / "locais.json"                # endereço -> latitude/longitude já encontrados
+ARQ_STATUS = PASTA_DADOS / "status_notas.json"          # status das notas (base de acompanhamento)
 ARQ_ORDENS = PASTA_DADOS / "ordens.json"                # ordem de entrega escolhida para cada veículo
 ARQ_ANDAMENTO = PASTA_DADOS / "andamento.json"          # saída, chegada e saída de cada entrega (marcadas na página Críticos)
 ARQ_ALERTAS = PASTA_DADOS / "alertas_enviados.json"     # avisos de horário de recebimento que já foram disparados
@@ -34,7 +35,7 @@ USER_AGENT = "painel-cargas-sp/1.0"
 VELOCIDADE_MEDIA_KMH = 55      # só usada se o OSRM não responder
 FATOR_CURVA = 1.3              # distância por estrada ≈ linha reta × 1,3
 
-VERSAO = "2.0.0"
+VERSAO = "2.1.0"
 AUTOR = "Sávio Daniel"
 SLOGAN = "Delivering progress to society"   # troque aqui se preferir outro slogan
 LOGO = RAIZ / "assets" / "logo_kn.png"
@@ -55,12 +56,15 @@ RAIO_CIDADE_KM = 30
 RAIOS = {"SAO PAULO": 55}
 
 # Rota de um veículo (Load)
-ORIGEM_PADRAO = "SAO PAULO"
+ORIGEM_PADRAO = "CD GUARULHOS"   # CD K+N: Rua Estrela d'Oeste, 124, Parque Industrial do Jardim São Geraldo, A27 e A28, Guarulhos/SP, 07140-030
+CD_ENDERECO = "Rua Estrela d'Oeste, 124 · Parque Industrial do Jardim São Geraldo · A27 e A28 · Guarulhos/SP · 07140-030"
+# ponto do CD (aproximado, tirado do mapa da rua; para ajustar, edite a linha CD GUARULHOS em data/cidades_sp.csv)
+CD_LAT, CD_LON = -23.4410, -46.4997
 MIN_PARADA = 30          # minutos parado em cada entrega
 MIN_MESMA_CIDADE = 10    # deslocamento entre duas lojas da mesma cidade
 
 COL_STATUS = "Status2"         # Reentrega / Retorno total / Retorno parcial
-REFRESH = "15s"                # de quanto em quanto tempo o painel confere o arquivo
+REFRESH = "200s"               # atualização automática (mín. 3 min p/ não pesar em PC fraco); botão "Recarregar dados agora" força                # de quanto em quanto tempo o painel confere o arquivo
 
 # Cores
 COR_ROTA = "#FF6B1A"           # laranja
