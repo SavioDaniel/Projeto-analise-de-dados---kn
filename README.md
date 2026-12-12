@@ -93,3 +93,14 @@ src/     config · tempo · estado · auth · login · pag_usuarios · onedrive 
 scripts/ gerar_usuario.py · onedrive_autorizar.py · baixar_geojson_sp.py
 tests/   python -m pytest
 ```
+
+## Novidades da v13
+
+- **Base de acompanhamento (status das entregas).** Na barra lateral, em **📥 Base de acompanhamento**, arraste a planilha (abas Acompanhamento / Inicial / Final...) e clique em **🔄 Atualizar status das entregas**. O painel casa pelo **número da NF**; notas **entregues, retiradas ou retornadas** saem dos críticos e as cargas são reavaliadas só com o que falta. A mesma NF em várias datas vale pela data mais nova. O resultado fica em `data/status_notas.json` (o arquivo da base não precisa ficar em pasta nenhuma). Para zerar: marque “Quero apagar o status guardado”.
+- **Análise Geral:** quadro 🚚 *Situação das entregas* (notas e caixas entregues x não entregues), mapa **Volume entregue** (agrupa por cidade, recebedor, rede ou load e filtra por situação/recebedor/rede/load) e **ordem de entrega em cartões, acima do mapa**, com caixas por parada. A rota de um veículo sai do **CD Guarulhos** (Rua Estrela d'Oeste, 124). O ponto exato do CD está na linha `CD GUARULHOS` de `data/cidades_sp.csv`.
+- **Críticos:** busca pelo número da Load e tabela com as 3 maiores cargas críticas em caixas.
+- **Retornos:** nova página com caixas retornadas por rede, motivo, load, cidade e dia.
+- **Menu:** botão ☰ no topo troca de página; a barra lateral (seta » no canto esquerdo) ficou só com as configurações, fechada por padrão.
+- **Risco previsto:** com a Base Completa carregada, cada carga ganha uma etiqueta 🔮 (baixo, médio, alto) estimada pelo histórico de retorno, reentrega e entrega parcial de cada cliente, rede e cidade (aba “Risco previsto” em Críticos e aba “Padrões” em Retornos). O histórico agora guarda 180 dias.
+- **Pergunte ao painel:** botão ❓ ao lado do ☰ abre uma janela com perguntas rápidas respondidas com os números do momento (maior retorno de caixas, carga com maior risco, rede que mais devolve, quem não chega a tempo...) e busca no manual. Sem IA e sem enviar nada para fora. Perguntas em `src/perguntas.py`, manual em `src/ajuda.py`.
+- **Desempenho:** atualização automática a cada ~3 min (`config.REFRESH`); o botão “Recarregar dados agora” força na hora.
