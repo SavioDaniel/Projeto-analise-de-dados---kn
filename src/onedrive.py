@@ -20,7 +20,7 @@ GRAPH = "https://graph.microsoft.com/v1.0"
 LOGIN = "https://login.microsoftonline.com"
 ESCOPOS = "Files.ReadWrite offline_access"
 ESTADO_ARQUIVOS = ["ocorrencias.json", "entregas_ok.json", "ordens.json", "andamento.json", "alertas_enviados.json",
-                   "usuarios.json", "locais.json", "cidades_cache.json"]
+                   "usuarios.json", "status_notas.json", "locais.json", "cidades_cache.json"]
 
 
 class ErroOneDrive(RuntimeError):
@@ -151,13 +151,13 @@ def erro() -> str:
 
 # ---------------------------------------------------------------- planilhas: OneDrive -> pasta local
 def sincronizar_planilhas(forcar: bool = False, cli: OneDrive | None = None, destino: Path | None = None) -> dict:
-    """Baixa para a pasta local as planilhas novas ou alteradas (últimos NUVEM_DIAS dias). No máximo 1 vez por 45 s."""
+    """Baixa para a pasta local as planilhas novas ou alteradas (últimos NUVEM_DIAS dias). No máximo 1 vez por 5 min."""
     cli = cli or cliente()
     destino = Path(destino or config.PASTA_NUVEM)
     if cli is None:
         return {}
     with _LOCK:
-        if not forcar and time.time() - _NUVEM["ultima_sync"] < 45 and _NUVEM["resumo"]:
+        if not forcar and time.time() - _NUVEM["ultima_sync"] < 300 and _NUVEM["resumo"]:
             return _NUVEM["resumo"]
         _NUVEM["ultima_sync"] = time.time()
     indice_arq = destino / ".indice.json"
