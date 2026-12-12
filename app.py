@@ -9,9 +9,9 @@ import streamlit as st
 
 from src import arquivos as arq
 from src import (alertas, analise, auth, config, geo, graficos, indicadores, leitura, login, mapa, onedrive, pag_criticos,
-                 pag_ocorrencias, pag_rotas, pag_usuarios, prioridade, redes, tela, tema, tempo, ui)
+                 pag_entrega, pag_ocorrencias, pag_retornos, pag_rotas, pag_usuarios, ajuda, prioridade, redes, status_base, tela, tema, tempo, ui, ui_base)
 
-st.set_page_config(page_title="KN TrackView", page_icon=str(config.LOGO), layout="wide")
+st.set_page_config(page_title="KN TrackView", page_icon=str(config.LOGO), layout="wide", initial_sidebar_state="collapsed")
 ui.sem_traducao()   # avisa o navegador para não traduzir a página (evita o erro removeChild)
 st.markdown(tela.css_global(), unsafe_allow_html=True)
 st.markdown(tema.css(), unsafe_allow_html=True)
@@ -26,6 +26,7 @@ def _ligar_nuvem() -> bool:
 
 
 _ligar_nuvem()
+auth.iniciar_do_segredo()   # de novo a cada execução (barato): se os Secrets foram salvos depois do app subir, o admin é criado agora
 pag_ocorrencias.iniciar_vigia()   # lembretes funcionam em segundo plano, mesmo antes do login
 
 # ---------- acesso ----------
@@ -50,8 +51,8 @@ PADROES = [
     dict(tipo="Dispersão", dim="Load", medida="Valor (R$)", cor="Nenhum", topn=21),
 ]
 PLOTLY_CFG = {"displaylogo": False}   # tira a marca do Plotly da barra do gráfico
-PAGINAS = ["Análise Geral", "Críticos", "Registro de Ocorrências"]
-ICONES = {"Análise Geral": "📊", "Críticos": "🚨", "Registro de Ocorrências": "📝", "Usuários": "👥"}
+PAGINAS = ["Análise Geral", "Críticos", "Retornos", "Registro de Ocorrências"]
+ICONES = {"Análise Geral": "📊", "Críticos": "🚨", "Retornos": "↩️", "Registro de Ocorrências": "📝", "Usuários": "👥"}
 USUARIO = st.session_state.get("usuario", "")
 if auth.perfil(USUARIO) == "admin":
     PAGINAS.append("Usuários")
@@ -71,7 +72,7 @@ def ler_arquivo(caminho, enviado, avisar=True):
             return df, info, enviado.name
         if caminho:
             if st.session_state.get("usa_nuvem"):
-                onedrive.sincronizar_planilhas()          # no máximo 1 vez a cada 45 s
+                onedrive.sincronizar_planilhas()          # no máximo 1 vez a cada 5 min
             df, info = carregar(caminho, os.path.getmtime(caminho))
             return df, info, caminho
     except arq.ArquivoNaoSuportado as e:
@@ -111,10 +112,11 @@ def criticos(caminho, enviado, escuro):
     """Atualiza sozinho quando o arquivo é salvo."""
     r = notas_do_arquivo(caminho, enviado)
     if r is not None:
-        pag_criticos.pagina(r[0], r[1], escuro, r[2])
+        notas = r[0]
+        pag_criticos.pagina(status_base.pendentes(notas), r[1], escuro, r[2], todas=notas)
 
 
-@st.fragment(run_every="20s")
+@st.fragment(run_every="190s")   # intervalo alto de propósito (não pesa em PC fraco); os avisos usam janelas de horário
 def faixa_de_avisos(caminho, enviado):
     """Em TODAS as páginas: avisos do horário de recebimento (1º a 35 min e 2º a 15 min do limite) em faixa, aviso rápido,
     notificação do navegador e Telegram. Cada aviso é dado uma vez por entrega."""
@@ -207,40 +209,36 @@ def bloco_grafico(notas: pd.DataFrame, i: int, p: dict, escuro: bool, tam: dict)
         ui.plotly(fig, f"g{i}_fig", PLOTLY_CFG)
 
 
-# ---------- barra lateral ----------
+# ---------- configurações (barra lateral, fechada por padrão; o menu de páginas fica no ☰ do topo) ----------
 with st.sidebar:
-    pagina = st.radio("Menu", PAGINAS, key="pagina", label_visibility="collapsed", format_func=lambda x: f"{ICONES[x]}  {x}")
-    st.divider()
-    st.image(str(config.LOGO), width=72)
-    st.header("Arquivo")
+    st.markdown("### ⚙️ Configurações")
     nuvem_ligada = onedrive.configurado()
     origem_dados = "📁 Pasta do computador"
-    if nuvem_ligada:
-        origem_dados = st.radio("De onde vêm as planilhas", ["☁️ OneDrive", "📁 Pasta do computador"], horizontal=True, key="origem_dados")
-    st.session_state["usa_nuvem"] = nuvem_ligada and origem_dados.startswith("☁️")
-    if st.session_state["usa_nuvem"]:
-        res = onedrive.sincronizar_planilhas(forcar=st.session_state.pop("forcar_sync", False))
-        pasta = str(config.PASTA_NUVEM)
-        if res.get("erro"):
-            st.error(res["erro"])
+    with st.expander("📁 Planilhas", expanded=False):
+        if nuvem_ligada:
+            origem_dados = st.radio("De onde vêm as planilhas", ["☁️ OneDrive", "📁 Pasta do computador"], horizontal=True, key="origem_dados")
+        st.session_state["usa_nuvem"] = nuvem_ligada and origem_dados.startswith("☁️")
+        if st.session_state["usa_nuvem"]:
+            res = onedrive.sincronizar_planilhas(forcar=st.session_state.pop("forcar_sync", False))
+            pasta = str(config.PASTA_NUVEM)
+            if res.get("erro"):
+                st.error(res["erro"])
+            else:
+                st.caption(f"☁️ {res.get('arquivos', 0)} planilha(s) · conferido às {res.get('atualizados_em', '')}")
         else:
-            st.caption(f"☁️ OneDrive: {res.get('arquivos', 0)} planilha(s) em “{res.get('pasta', '')}” · conferido às {res.get('atualizados_em', '')}")
-    else:
-        pasta = st.text_input("Pasta das planilhas", config.carregar_pasta())
-        if pasta != config.carregar_pasta():
-            config.salvar_pasta(pasta)
-        if not nuvem_ligada:
-            st.caption("☁️ Para ler direto do OneDrive, veja deploy/GUIA_NUVEM.md.")
-    arquivos = leitura.listar_arquivos(pasta)
-    if st.button("Recarregar dados agora"):
-        st.session_state["forcar_sync"] = True
-        st.cache_data.clear()
-        st.rerun()
-    escolhido = st.selectbox("Arquivo em uso", arquivos["relativo"]) if len(arquivos) else None
-    enviado = st.file_uploader("Ou arraste a planilha aqui", type=[e.lstrip(".") for e in config.EXTENSOES])
-    if enviado is not None:
-        st.warning(f"Usando o arquivo arrastado ({enviado.name}), que não se atualiza. "
-                   "Clique no X dele para voltar a ler a pasta.")
+            pasta = st.text_input("Pasta das planilhas", config.carregar_pasta())
+            if pasta != config.carregar_pasta():
+                config.salvar_pasta(pasta)
+        arquivos = leitura.listar_arquivos(pasta)
+        if st.button("🔄 Recarregar dados agora"):
+            st.session_state["forcar_sync"] = True
+            st.cache_data.clear()
+            st.rerun()
+        escolhido = st.selectbox("Arquivo em uso", arquivos["relativo"]) if len(arquivos) else None
+        enviado = st.file_uploader("Ou arraste a planilha aqui", type=[e.lstrip(".") for e in config.EXTENSOES])
+        if enviado is not None:
+            st.warning(f"Usando {enviado.name} (não se atualiza). Clique no X para voltar à pasta.")
+    ui_base.painel_lateral()
     with st.expander("⏱️ Recebimento das notas"):
         st.time_input("Saída padrão do CD", pd.Timestamp(2000, 1, 1, 6, 0).time(), key=analise.CHAVES["saida"], step=300,
                       help="Hora em que o veículo sai do CD quando você não marcou a saída real (editável em cada carga).")
@@ -254,20 +252,43 @@ with st.sidebar:
                           help="Finge que agora é outra hora, para ver os avisos de 35 e 15 min sem esperar.")
         if sim:
             st.time_input("Hora simulada", pd.Timestamp(2000, 1, 1, 10, 30).time(), key=analise.CHAVES["sim_hora"], step=300)
-    st.header("Rotas")
-    usar_osrm = st.checkbox("Rota real pelas ruas (OSRM)", config.USAR_OSRM)
-    st.divider()
-    st.checkbox("🔔 Notificação no navegador", False, key="avisos_navegador",
-                help="Mostra os avisos de recebimento como notificação do navegador (o navegador pede sua permissão uma vez).")
-    if st.session_state.get("avisos_navegador"):
-        ui.executar_js(alertas.JS_PEDIR_PERMISSAO, "kn_perm")
-    st.caption(f"Sessão: {USUARIO} ({'administrador' if auth.perfil(USUARIO) == 'admin' else 'usuário'})")
-    with st.popover("Trocar minha senha"):
-        pag_usuarios.trocar_minha_senha(USUARIO)
-    if st.button("Sair"):
-        for k in ("autenticado", "usuario"):
-            st.session_state.pop(k, None)
-        st.rerun()
+    with st.expander("🗺️ Mapa e avisos"):
+        usar_osrm = st.checkbox("Rota real pelas ruas (OSRM)", config.USAR_OSRM)
+        st.checkbox("🔔 Notificação no navegador", False, key="avisos_navegador",
+                    help="Mostra os avisos de recebimento como notificação do navegador (o navegador pede sua permissão uma vez).")
+        if st.session_state.get("avisos_navegador"):
+            ui.executar_js(alertas.JS_PEDIR_PERMISSAO, "kn_perm")
+    with st.expander(f"👤 {USUARIO}"):
+        st.caption("Administrador" if auth.perfil(USUARIO) == "admin" else "Usuário")
+        with st.popover("Trocar minha senha"):
+            pag_usuarios.trocar_minha_senha(USUARIO)
+
+
+def _ir(pg: str) -> None:
+    st.session_state["pagina"] = pg
+
+
+def _sair() -> None:
+    for k in ("autenticado", "usuario"):
+        st.session_state.pop(k, None)
+
+
+def menu_topo(caminho, enviado) -> str:
+    """Botão ☰: abre a lista de páginas. Devolve a página escolhida."""
+    if st.session_state.get("pagina") not in PAGINAS:
+        st.session_state["pagina"] = PAGINAS[0]
+    atual = st.session_state["pagina"]
+    c1, cj, c2 = st.columns([1, 1, 14], vertical_alignment="center")
+    if cj.button("❓", key="btn_ajuda", help="Tirar uma dúvida"):
+        ajuda.janela(lambda: (lambda r: (r[0], r[2]) if r else None)(notas_do_arquivo(caminho, enviado, False)))
+    with c1.popover("☰", help="Menu"):
+        for pg in PAGINAS:
+            st.button(f"{ICONES[pg]}  {pg}", key=f"menu_{pg}", on_click=_ir, args=(pg,), type="primary" if pg == atual else "secondary",
+                      **ui.largura(st.button))
+        st.divider()
+        st.button("↪ Sair", key="menu_sair", on_click=_sair, **ui.largura(st.button))
+    c2.markdown(f"<span style='opacity:.8'>{ICONES[atual]} <b>{atual}</b></span>", unsafe_allow_html=True)
+    return atual
 
 
 def rota_de_para(notas, usar_osrm, escuro, tam):
@@ -335,16 +356,21 @@ def painel(caminho, enviado, usar_osrm, escuro, modo):
     cartoes([(nome, f'<span title="{ui.brl(valor)}">{ui.brl_curto(valor)}</span>' if nome == "Valor total" else ui.num(valor, 0) if nome.startswith("Quantidade") else valor, cor)
              for cor, (nome, valor) in zip(cores, indicadores.kpis(notas).items())])
 
+    # ----- entregues x não entregues (base de status) -----
+    pag_entrega.quadro(notas)
+
     # ----- quantidade de caixas (coluna Quantidade) -----
     st.subheader("Quantidade de caixas")
     with st.expander("📦 Quem tem mais caixas: cargas e clientes em ordem de prioridade", expanded=True):
-        prioridade.painel(notas, _pz, "pq_ag", escuro, so_risco=False, plotly_cfg=PLOTLY_CFG)
+        prioridade.painel(status_base.pendentes(notas), _pz, "pq_ag", escuro, so_risco=False, plotly_cfg=PLOTLY_CFG)
 
     # ----- mapa + rota De → Para -----
     st.subheader("Mapa e rota")
-    modo_mapa = st.radio("Mostrar no mapa", ["Rota De → Para", "Rota de um veículo (Load)"], horizontal=True,
+    modo_mapa = st.radio("Mostrar no mapa", ["Volume entregue", "Rota De → Para", "Rota de um veículo (Load)"], horizontal=True,
                          key="modo_mapa", label_visibility="collapsed")
-    if modo_mapa.startswith("Rota de um"):
+    if modo_mapa.startswith("Volume"):
+        pag_entrega.mapa_volume(notas, escuro, tam, PLOTLY_CFG)
+    elif modo_mapa.startswith("Rota de um"):
         pag_rotas.secao(todas, fonte, usar_osrm, escuro, tam, PLOTLY_CFG)
     else:
         rota_de_para(notas, usar_osrm, escuro, tam)
@@ -361,6 +387,7 @@ def painel(caminho, enviado, usar_osrm, escuro, modo):
 
 caminho = str(arquivos.loc[arquivos["relativo"] == escolhido, "caminho"].iloc[0]) if escolhido else None
 modo = tela.modo_atual("Automática")   # reconhece celular, tablet, computador e TV sozinho
+pagina = menu_topo(caminho, enviado)
 faixa_de_avisos(caminho, enviado)      # avisos de horário de recebimento: aparecem em qualquer página
 if pagina == "Análise Geral":
     painel(caminho, enviado, usar_osrm, tema_escuro(), modo)
@@ -368,7 +395,9 @@ elif pagina == "Críticos":
     criticos(caminho, enviado, tema_escuro())
 elif pagina == "Registro de Ocorrências":
     r_oc = notas_do_arquivo(caminho, enviado)
-    pag_ocorrencias.pagina(r_oc[0] if r_oc else None, r_oc[2] if r_oc else None)
+    pag_ocorrencias.pagina(status_base.pendentes(r_oc[0]) if r_oc else None, r_oc[2] if r_oc else None)
+elif pagina == "Retornos":
+    pag_retornos.pagina(tema_escuro(), PLOTLY_CFG)
 else:
     pag_usuarios.pagina(USUARIO)
 st.markdown(f'<div class="kn-credito">KN TrackView · v{config.VERSAO} · Criado por {config.AUTOR}</div>',
